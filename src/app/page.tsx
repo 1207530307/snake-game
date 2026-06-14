@@ -10,32 +10,38 @@ type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'
 type GameState = 'idle' | 'playing' | 'gameover'
 
 const GRID_SIZE = 20
-const CELL_SIZE = 24
-const CANVAS_SIZE = GRID_SIZE * CELL_SIZE
 const INITIAL_SPEED = 150
 const SPEED_INCREMENT = 2
 const MIN_SPEED = 60
 
 const DIRECTION_MAP: Record<string, Direction> = {
-  w: 'UP',
-  W: 'UP',
-  ArrowUp: 'UP',
-  s: 'DOWN',
-  S: 'DOWN',
-  ArrowDown: 'DOWN',
-  a: 'LEFT',
-  A: 'LEFT',
-  ArrowLeft: 'LEFT',
-  d: 'RIGHT',
-  D: 'RIGHT',
-  ArrowRight: 'RIGHT',
+  w: 'UP', W: 'UP', ArrowUp: 'UP',
+  s: 'DOWN', S: 'DOWN', ArrowDown: 'DOWN',
+  a: 'LEFT', A: 'LEFT', ArrowLeft: 'LEFT',
+  d: 'RIGHT', D: 'RIGHT', ArrowRight: 'RIGHT',
 }
 
 const OPPOSITE: Record<Direction, Direction> = {
-  UP: 'DOWN',
-  DOWN: 'UP',
-  LEFT: 'RIGHT',
-  RIGHT: 'LEFT',
+  UP: 'DOWN', DOWN: 'UP', LEFT: 'RIGHT', RIGHT: 'LEFT',
+}
+
+// Cyberpunk color palette
+const CYBER = {
+  bgDeep: '#07000d',
+  bgMid: '#0d001a',
+  gridLine: 'rgba(0, 255, 255, 0.07)',
+  gridLineBright: 'rgba(0, 255, 255, 0.15)',
+  snakeHead: '#00ffcc',
+  snakeHeadGlow: 'rgba(0, 255, 204, 0.5)',
+  snakeBody: '#00ccaa',
+  snakeBodyEnd: '#7b2ff7',
+  food: '#ff00aa',
+  foodGlow: 'rgba(255, 0, 170, 0.4)',
+  foodInner: 'rgba(255, 255, 255, 0.35)',
+  border: 'rgba(0, 255, 255, 0.25)',
+  borderGlow: 'rgba(0, 255, 255, 0.08)',
+  scanline: 'rgba(0, 0, 0, 0.06)',
+  eyeColor: '#07000d',
 }
 
 function getRandomPosition(snake: Position[]): Position {
@@ -51,10 +57,12 @@ function getRandomPosition(snake: Position[]): Position {
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const [gameState, setGameState] = useState<GameState>('idle')
   const [score, setScore] = useState(0)
   const [highScore, setHighScore] = useState(0)
   const [speed, setSpeed] = useState(INITIAL_SPEED)
+  const [canvasSize, setCanvasSize] = useState(480)
 
   const snakeRef = useRef<Position[]>([{ x: 10, y: 10 }])
   const directionRef = useRef<Direction>('RIGHT')
@@ -66,14 +74,32 @@ export default function Home() {
   const lastTimeRef = useRef(0)
   const animFrameRef = useRef<number>(0)
   const gameLoopRef = useRef<((timestamp: number) => void) | null>(null)
+  const canvasSizeRef = useRef(480)
 
-  // Sync refs with state
+  // Sync refs
+  useEffect(() => { gameStateRef.current = gameState }, [gameState])
+  useEffect(() => { speedRef.current = speed }, [speed])
+  useEffect(() => { canvasSizeRef.current = canvasSize }, [canvasSize])
+
+  // Responsive canvas sizing
   useEffect(() => {
-    gameStateRef.current = gameState
-  }, [gameState])
-  useEffect(() => {
-    speedRef.current = speed
-  }, [speed])
+    function updateSize() {
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      // Reserve space for header, score panel, controls, footer (~280px)
+      const availableHeight = vh - 280
+      const availableWidth = vw - 48 // 24px padding each side
+      const maxSize = Math.min(availableWidth, availableHeight, 800)
+      const size = Math.max(280, Math.floor(maxSize / GRID_SIZE) * GRID_SIZE)
+      setCanvasSize(size)
+      canvasSizeRef.current = size
+    }
+    updateSize()
+    window.addEventListener('resize', updateSize)
+    return () => window.removeEventListener('resize', updateSize)
+  }, [])
+
+  const cellSize = canvasSize / GRID_SIZE
 
   const drawGame = useCallback(() => {
     const canvas = canvasRef.current
@@ -81,125 +107,115 @@ export default function Home() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
+    const cs = canvasSizeRef.current
+    const cell = cs / GRID_SIZE
     const snake = snakeRef.current
     const food = foodRef.current
 
-    // Background
-    ctx.fillStyle = '#0f172a'
-    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE)
+    // Background gradient
+    const bgGrad = ctx.createLinearGradient(0, 0, cs, cs)
+    bgGrad.addColorStop(0, CYBER.bgDeep)
+    bgGrad.addColorStop(0.5, CYBER.bgMid)
+    bgGrad.addColorStop(1, CYBER.bgDeep)
+    ctx.fillStyle = bgGrad
+    ctx.fillRect(0, 0, cs, cs)
 
-    // Grid lines (subtle)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)'
-    ctx.lineWidth = 1
+    // Cyberpunk grid lines
     for (let i = 0; i <= GRID_SIZE; i++) {
+      const isMajor = i % 5 === 0
+      ctx.strokeStyle = isMajor ? CYBER.gridLineBright : CYBER.gridLine
+      ctx.lineWidth = isMajor ? 1 : 0.5
       ctx.beginPath()
-      ctx.moveTo(i * CELL_SIZE, 0)
-      ctx.lineTo(i * CELL_SIZE, CANVAS_SIZE)
+      ctx.moveTo(i * cell, 0)
+      ctx.lineTo(i * cell, cs)
       ctx.stroke()
       ctx.beginPath()
-      ctx.moveTo(0, i * CELL_SIZE)
-      ctx.lineTo(CANVAS_SIZE, i * CELL_SIZE)
+      ctx.moveTo(0, i * cell)
+      ctx.lineTo(cs, i * cell)
       ctx.stroke()
     }
 
-    // Food with glow
-    const foodCenterX = food.x * CELL_SIZE + CELL_SIZE / 2
-    const foodCenterY = food.y * CELL_SIZE + CELL_SIZE / 2
-    const glowRadius = CELL_SIZE * 1.5
-    const glow = ctx.createRadialGradient(
-      foodCenterX, foodCenterY, 0,
-      foodCenterX, foodCenterY, glowRadius
-    )
-    glow.addColorStop(0, 'rgba(239, 68, 68, 0.3)')
-    glow.addColorStop(1, 'rgba(239, 68, 68, 0)')
-    ctx.fillStyle = glow
-    ctx.fillRect(
-      foodCenterX - glowRadius,
-      foodCenterY - glowRadius,
-      glowRadius * 2,
-      glowRadius * 2
-    )
+    // Scanline effect
+    for (let y = 0; y < cs; y += 3) {
+      ctx.fillStyle = CYBER.scanline
+      ctx.fillRect(0, y, cs, 1)
+    }
 
-    // Food body
-    ctx.fillStyle = '#ef4444'
+    // Food with neon glow
+    const fcx = food.x * cell + cell / 2
+    const fcy = food.y * cell + cell / 2
+    const glowR = cell * 2
+    const foodGlow = ctx.createRadialGradient(fcx, fcy, 0, fcx, fcy, glowR)
+    foodGlow.addColorStop(0, CYBER.foodGlow)
+    foodGlow.addColorStop(1, 'rgba(255, 0, 170, 0)')
+    ctx.fillStyle = foodGlow
+    ctx.fillRect(fcx - glowR, fcy - glowR, glowR * 2, glowR * 2)
+
+    // Food body (diamond shape for cyberpunk)
+    ctx.fillStyle = CYBER.food
     ctx.beginPath()
-    ctx.roundRect(
-      food.x * CELL_SIZE + 2,
-      food.y * CELL_SIZE + 2,
-      CELL_SIZE - 4,
-      CELL_SIZE - 4,
-      4
-    )
+    ctx.moveTo(fcx, food.y * cell + 2)
+    ctx.lineTo(food.x * cell + cell - 2, fcy)
+    ctx.lineTo(fcx, food.y * cell + cell - 2)
+    ctx.lineTo(food.x * cell + 2, fcy)
+    ctx.closePath()
     ctx.fill()
 
-    // Food inner highlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)'
+    // Food inner glow
+    ctx.fillStyle = CYBER.foodInner
     ctx.beginPath()
-    ctx.roundRect(
-      food.x * CELL_SIZE + 4,
-      food.y * CELL_SIZE + 4,
-      CELL_SIZE / 2 - 2,
-      CELL_SIZE / 2 - 2,
-      2
-    )
+    ctx.arc(fcx, fcy, cell * 0.2, 0, Math.PI * 2)
     ctx.fill()
 
-    // Snake body
+    // Snake
     snake.forEach((segment, index) => {
       const isHead = index === 0
-      const x = segment.x * CELL_SIZE
-      const y = segment.y * CELL_SIZE
+      const x = segment.x * cell
+      const y = segment.y * cell
 
       if (isHead) {
         // Head glow
-        const headCenterX = x + CELL_SIZE / 2
-        const headCenterY = y + CELL_SIZE / 2
-        const headGlow = ctx.createRadialGradient(
-          headCenterX, headCenterY, 0,
-          headCenterX, headCenterY, CELL_SIZE * 1.2
-        )
-        headGlow.addColorStop(0, 'rgba(34, 197, 94, 0.4)')
-        headGlow.addColorStop(1, 'rgba(34, 197, 94, 0)')
+        const hcx = x + cell / 2
+        const hcy = y + cell / 2
+        const headGlow = ctx.createRadialGradient(hcx, hcy, 0, hcx, hcy, cell * 1.5)
+        headGlow.addColorStop(0, CYBER.snakeHeadGlow)
+        headGlow.addColorStop(1, 'rgba(0, 255, 204, 0)')
         ctx.fillStyle = headGlow
-        ctx.fillRect(
-          headCenterX - CELL_SIZE * 1.2,
-          headCenterY - CELL_SIZE * 1.2,
-          CELL_SIZE * 2.4,
-          CELL_SIZE * 2.4
-        )
+        ctx.fillRect(hcx - cell * 1.5, hcy - cell * 1.5, cell * 3, cell * 3)
 
-        // Head
-        ctx.fillStyle = '#22c55e'
+        // Head body
+        ctx.fillStyle = CYBER.snakeHead
+        ctx.shadowColor = CYBER.snakeHead
+        ctx.shadowBlur = 12
         ctx.beginPath()
-        ctx.roundRect(x + 1, y + 1, CELL_SIZE - 2, CELL_SIZE - 2, 6)
+        ctx.roundRect(x + 1, y + 1, cell - 2, cell - 2, Math.max(1, cell * 0.25))
         ctx.fill()
+        ctx.shadowBlur = 0
 
         // Eyes
-        ctx.fillStyle = '#0f172a'
+        ctx.fillStyle = CYBER.eyeColor
         const dir = directionRef.current
-        const eyeSize = 3
-        const eyeOffset = 5
-        let eye1X = x + CELL_SIZE / 2
-        let eye1Y = y + CELL_SIZE / 2
-        let eye2X = eye1X
-        let eye2Y = eye1Y
+        const eyeSize = Math.max(2, cell * 0.12)
+        const eyeOffset = cell * 0.2
+        const eyeSideOffset = cell * 0.25
+        let eye1X = hcx, eye1Y = hcy, eye2X = hcx, eye2Y = hcy
 
         switch (dir) {
           case 'RIGHT':
-            eye1X = x + CELL_SIZE - eyeOffset; eye1Y = y + 6
-            eye2X = x + CELL_SIZE - eyeOffset; eye2Y = y + CELL_SIZE - 6
+            eye1X = x + cell - eyeOffset; eye1Y = y + eyeSideOffset
+            eye2X = x + cell - eyeOffset; eye2Y = y + cell - eyeSideOffset
             break
           case 'LEFT':
-            eye1X = x + eyeOffset; eye1Y = y + 6
-            eye2X = x + eyeOffset; eye2Y = y + CELL_SIZE - 6
+            eye1X = x + eyeOffset; eye1Y = y + eyeSideOffset
+            eye2X = x + eyeOffset; eye2Y = y + cell - eyeSideOffset
             break
           case 'UP':
-            eye1X = x + 6; eye1Y = y + eyeOffset
-            eye2X = x + CELL_SIZE - 6; eye2Y = y + eyeOffset
+            eye1X = x + eyeSideOffset; eye1Y = y + eyeOffset
+            eye2X = x + cell - eyeSideOffset; eye2Y = y + eyeOffset
             break
           case 'DOWN':
-            eye1X = x + 6; eye1Y = y + CELL_SIZE - eyeOffset
-            eye2X = x + CELL_SIZE - 6; eye2Y = y + CELL_SIZE - eyeOffset
+            eye1X = x + eyeSideOffset; eye1Y = y + cell - eyeOffset
+            eye2X = x + cell - eyeSideOffset; eye2Y = y + cell - eyeOffset
             break
         }
         ctx.beginPath()
@@ -209,31 +225,64 @@ export default function Home() {
         ctx.arc(eye2X, eye2Y, eyeSize, 0, Math.PI * 2)
         ctx.fill()
       } else {
-        // Body segments with gradient
-        const t = index / snake.length
-        const r = Math.round(34 + t * 10)
-        const g = Math.round(197 - t * 80)
-        const b = Math.round(94 + t * 20)
+        // Body gradient from cyan to purple
+        const t = index / Math.max(1, snake.length - 1)
+        const r = Math.round(0 + t * 123)
+        const g = Math.round(204 - t * 157)
+        const b = Math.round(170 + t * 77)
         ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
+        ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.5)`
+        ctx.shadowBlur = 6
         ctx.beginPath()
-        ctx.roundRect(x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4, 4)
+        ctx.roundRect(x + 2, y + 2, cell - 4, cell - 4, Math.max(1, cell * 0.15))
         ctx.fill()
+        ctx.shadowBlur = 0
 
-        // Subtle inner highlight
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.1)'
-        ctx.beginPath()
-        ctx.roundRect(x + 4, y + 4, CELL_SIZE / 2 - 2, CELL_SIZE / 2 - 2, 2)
-        ctx.fill()
+        // Circuit pattern on body
+        if (cell > 14 && index % 2 === 0) {
+          ctx.strokeStyle = `rgba(255, 255, 255, 0.12)`
+          ctx.lineWidth = 0.5
+          ctx.beginPath()
+          ctx.moveTo(x + cell * 0.3, y + cell / 2)
+          ctx.lineTo(x + cell * 0.7, y + cell / 2)
+          ctx.stroke()
+        }
       }
     })
 
-    // Border
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)'
+    // Neon border
+    ctx.strokeStyle = CYBER.border
     ctx.lineWidth = 2
-    ctx.strokeRect(0, 0, CANVAS_SIZE, CANVAS_SIZE)
+    ctx.shadowColor = CYBER.border
+    ctx.shadowBlur = 10
+    ctx.strokeRect(0, 0, cs, cs)
+    ctx.shadowBlur = 0
+
+    // Corner accents
+    const cornerLen = cell * 1.5
+    ctx.strokeStyle = '#00ffff'
+    ctx.lineWidth = 2
+    ctx.shadowColor = '#00ffff'
+    ctx.shadowBlur = 8
+    // Top-left
+    ctx.beginPath()
+    ctx.moveTo(0, cornerLen); ctx.lineTo(0, 0); ctx.lineTo(cornerLen, 0)
+    ctx.stroke()
+    // Top-right
+    ctx.beginPath()
+    ctx.moveTo(cs - cornerLen, 0); ctx.lineTo(cs, 0); ctx.lineTo(cs, cornerLen)
+    ctx.stroke()
+    // Bottom-left
+    ctx.beginPath()
+    ctx.moveTo(0, cs - cornerLen); ctx.lineTo(0, cs); ctx.lineTo(cornerLen, cs)
+    ctx.stroke()
+    // Bottom-right
+    ctx.beginPath()
+    ctx.moveTo(cs - cornerLen, cs); ctx.lineTo(cs, cs); ctx.lineTo(cs, cs - cornerLen)
+    ctx.stroke()
+    ctx.shadowBlur = 0
   }, [])
 
-  // Define gameLoop and store in ref to avoid circular reference
   const tick = useCallback((timestamp: number) => {
     if (gameStateRef.current !== 'playing') return
 
@@ -242,8 +291,6 @@ export default function Home() {
 
     if (elapsed >= speedRef.current) {
       lastTimeRef.current = timestamp
-
-      // Apply queued direction
       directionRef.current = nextDirectionRef.current
 
       const snake = snakeRef.current
@@ -256,7 +303,6 @@ export default function Home() {
         case 'RIGHT': head.x++; break
       }
 
-      // Wall collision
       if (head.x < 0 || head.x >= GRID_SIZE || head.y < 0 || head.y >= GRID_SIZE) {
         setGameState('gameover')
         setHighScore((prev) => Math.max(prev, scoreRef.current))
@@ -264,7 +310,6 @@ export default function Home() {
         return
       }
 
-      // Self collision
       if (snake.some((s) => s.x === head.x && s.y === head.y)) {
         setGameState('gameover')
         setHighScore((prev) => Math.max(prev, scoreRef.current))
@@ -274,12 +319,10 @@ export default function Home() {
 
       const newSnake = [head, ...snake]
 
-      // Food collision
       if (head.x === foodRef.current.x && head.y === foodRef.current.y) {
         scoreRef.current += 10
         setScore(scoreRef.current)
         foodRef.current = getRandomPosition(newSnake)
-        // Speed up
         const newSpeed = Math.max(MIN_SPEED, INITIAL_SPEED - Math.floor(scoreRef.current / 10) * SPEED_INCREMENT)
         setSpeed(newSpeed)
       } else {
@@ -295,10 +338,7 @@ export default function Home() {
     })
   }, [drawGame])
 
-  // Store the tick function in ref
-  useEffect(() => {
-    gameLoopRef.current = tick
-  }, [tick])
+  useEffect(() => { gameLoopRef.current = tick }, [tick])
 
   const startGame = useCallback(() => {
     const initialSnake = [{ x: 10, y: 10 }]
@@ -312,32 +352,24 @@ export default function Home() {
     setGameState('playing')
     lastTimeRef.current = 0
 
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current)
-    }
+    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
     animFrameRef.current = requestAnimationFrame((ts) => {
       gameLoopRef.current?.(ts)
     })
   }, [])
 
-  // Keyboard controls
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const newDir = DIRECTION_MAP[e.key]
       if (!newDir) return
-
       e.preventDefault()
 
       if (gameStateRef.current === 'idle') {
         startGame()
-        // Set initial direction based on key pressed
         nextDirectionRef.current = newDir
         return
       }
-
       if (gameStateRef.current !== 'playing') return
-
-      // Prevent reversing
       if (OPPOSITE[newDir] === directionRef.current) return
       nextDirectionRef.current = newDir
     }
@@ -346,52 +378,106 @@ export default function Home() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [startGame])
 
-  // Cleanup
   useEffect(() => {
     return () => {
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current)
-      }
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
     }
   }, [])
 
-  // Initial draw
+  // Redraw when canvas size changes
   useEffect(() => {
     drawGame()
-  }, [drawGame])
+  }, [drawGame, canvasSize])
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 p-4">
+    <div className="min-h-screen flex flex-col items-center justify-center p-3 sm:p-4 relative overflow-hidden"
+      style={{
+        background: 'linear-gradient(135deg, #07000d 0%, #0d0020 30%, #1a0033 50%, #0d0020 70%, #07000d 100%)',
+      }}
+    >
+      {/* Animated background grid overlay */}
+      <div className="fixed inset-0 pointer-events-none opacity-[0.03]"
+        style={{
+          backgroundImage: `
+            linear-gradient(0deg, transparent 49.5%, rgba(0,255,255,0.5) 49.5%, rgba(0,255,255,0.5) 50.5%, transparent 50.5%),
+            linear-gradient(90deg, transparent 49.5%, rgba(0,255,255,0.5) 49.5%, rgba(0,255,255,0.5) 50.5%, transparent 50.5%)
+          `,
+          backgroundSize: '60px 60px',
+        }}
+      />
+
+      {/* Scanline overlay */}
+      <div className="fixed inset-0 pointer-events-none opacity-[0.015]"
+        style={{
+          background: 'repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.8) 2px, rgba(0,0,0,0.8) 4px)',
+        }}
+      />
+
       {/* Header */}
-      <div className="mb-6 text-center">
-        <h1 className="text-4xl font-bold text-white mb-1 tracking-tight">
-          🐍 Snake Game
+      <div className="mb-4 sm:mb-6 text-center relative z-10">
+        <h1 className="text-3xl sm:text-4xl font-bold mb-1 tracking-widest"
+          style={{
+            color: '#00ffcc',
+            textShadow: '0 0 10px rgba(0,255,204,0.5), 0 0 30px rgba(0,255,204,0.2)',
+            fontFamily: 'monospace',
+          }}
+        >
+          {'// SNAKE.EXE'}
         </h1>
-        <p className="text-slate-400 text-sm">Use W A S D or Arrow Keys to control</p>
+        <p className="text-cyan-300/50 text-xs sm:text-sm font-mono tracking-wider">
+          WASD / ARROW KEYS TO NAVIGATE
+        </p>
       </div>
 
       {/* Score Panel */}
-      <div className="flex gap-3 sm:gap-4 mb-4">
-        <Card className="bg-slate-800/60 border-slate-700/50 backdrop-blur-sm">
+      <div className="flex gap-2 sm:gap-3 mb-3 sm:mb-4 relative z-10">
+        <Card className="border-cyan-500/20 backdrop-blur-sm"
+          style={{ background: 'rgba(0, 20, 40, 0.6)' }}>
           <CardContent className="p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
-            <div className="text-slate-400 text-xs sm:text-sm font-medium">Score</div>
-            <Badge variant="secondary" className="text-base sm:text-lg font-bold bg-emerald-500/20 text-emerald-400 border-emerald-500/30 px-2 sm:px-3">
+            <div className="text-cyan-400/70 text-[10px] sm:text-xs font-mono uppercase tracking-wider">Score</div>
+            <Badge
+              className="text-sm sm:text-lg font-bold font-mono px-2 sm:px-3 border"
+              style={{
+                background: 'rgba(0, 255, 204, 0.1)',
+                color: '#00ffcc',
+                borderColor: 'rgba(0, 255, 204, 0.3)',
+                textShadow: '0 0 8px rgba(0,255,204,0.5)',
+              }}
+            >
               {score}
             </Badge>
           </CardContent>
         </Card>
-        <Card className="bg-slate-800/60 border-slate-700/50 backdrop-blur-sm">
+        <Card className="border-fuchsia-500/20 backdrop-blur-sm"
+          style={{ background: 'rgba(20, 0, 40, 0.6)' }}>
           <CardContent className="p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
-            <div className="text-slate-400 text-xs sm:text-sm font-medium">Best</div>
-            <Badge variant="secondary" className="text-base sm:text-lg font-bold bg-amber-500/20 text-amber-400 border-amber-500/30 px-2 sm:px-3">
+            <div className="text-fuchsia-400/70 text-[10px] sm:text-xs font-mono uppercase tracking-wider">Best</div>
+            <Badge
+              className="text-sm sm:text-lg font-bold font-mono px-2 sm:px-3 border"
+              style={{
+                background: 'rgba(255, 0, 170, 0.1)',
+                color: '#ff00aa',
+                borderColor: 'rgba(255, 0, 170, 0.3)',
+                textShadow: '0 0 8px rgba(255,0,170,0.5)',
+              }}
+            >
               {highScore}
             </Badge>
           </CardContent>
         </Card>
-        <Card className="bg-slate-800/60 border-slate-700/50 backdrop-blur-sm">
+        <Card className="border-violet-500/20 backdrop-blur-sm"
+          style={{ background: 'rgba(15, 0, 40, 0.6)' }}>
           <CardContent className="p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
-            <div className="text-slate-400 text-xs sm:text-sm font-medium">Speed</div>
-            <Badge variant="secondary" className="text-base sm:text-lg font-bold bg-sky-500/20 text-sky-400 border-sky-500/30 px-2 sm:px-3">
+            <div className="text-violet-400/70 text-[10px] sm:text-xs font-mono uppercase tracking-wider">Speed</div>
+            <Badge
+              className="text-sm sm:text-lg font-bold font-mono px-2 sm:px-3 border"
+              style={{
+                background: 'rgba(139, 92, 246, 0.1)',
+                color: '#a78bfa',
+                borderColor: 'rgba(139, 92, 246, 0.3)',
+                textShadow: '0 0 8px rgba(139,92,246,0.5)',
+              }}
+            >
               {Math.round(((INITIAL_SPEED - speed) / (INITIAL_SPEED - MIN_SPEED)) * 100)}%
             </Badge>
           </CardContent>
@@ -399,53 +485,125 @@ export default function Home() {
       </div>
 
       {/* Game Board */}
-      <div className="relative">
-        <Card className="bg-slate-800/40 border-slate-700/50 backdrop-blur-sm p-1 sm:p-1.5 shadow-2xl shadow-emerald-500/5">
+      <div ref={containerRef} className="relative z-10">
+        <div
+          className="p-1 sm:p-1.5 rounded-lg"
+          style={{
+            background: 'rgba(0, 10, 20, 0.5)',
+            border: '1px solid rgba(0, 255, 255, 0.15)',
+            boxShadow: '0 0 30px rgba(0, 255, 255, 0.05), inset 0 0 30px rgba(0, 0, 0, 0.3)',
+          }}
+        >
           <canvas
             ref={canvasRef}
-            width={CANVAS_SIZE}
-            height={CANVAS_SIZE}
-            className="rounded-lg block max-w-full h-auto"
-            style={{ imageRendering: 'pixelated' }}
+            width={canvasSize}
+            height={canvasSize}
+            className="rounded block"
+            style={{
+              width: canvasSize,
+              height: canvasSize,
+              maxWidth: 'calc(100vw - 48px)',
+              maxHeight: 'calc(100vh - 280px)',
+              aspectRatio: '1 / 1',
+            }}
           />
-        </Card>
+        </div>
 
         {/* Overlays */}
         {gameState === 'idle' && (
-          <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-950/70 backdrop-blur-sm">
+          <div className="absolute inset-0 flex items-center justify-center rounded-lg"
+            style={{
+              background: 'rgba(7, 0, 13, 0.8)',
+              backdropFilter: 'blur(4px)',
+            }}
+          >
             <div className="text-center">
-              <div className="text-6xl mb-4">🐍</div>
-              <h2 className="text-2xl font-bold text-white mb-2">Ready to Play?</h2>
-              <p className="text-slate-400 mb-6 text-sm">Press any direction key or click start</p>
+              <div className="text-5xl sm:text-6xl mb-4"
+                style={{ filter: 'drop-shadow(0 0 20px rgba(0,255,204,0.5))' }}
+              >
+                🐍
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold font-mono mb-2 tracking-wider"
+                style={{
+                  color: '#00ffcc',
+                  textShadow: '0 0 10px rgba(0,255,204,0.5), 0 0 30px rgba(0,255,204,0.2)',
+                }}
+              >
+                READY TO JACK IN?
+              </h2>
+              <p className="text-cyan-300/40 mb-6 text-xs sm:text-sm font-mono">
+                PRESS DIRECTION KEY OR CLICK START
+              </p>
               <Button
                 onClick={startGame}
                 size="lg"
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-8 py-3 text-lg rounded-xl shadow-lg shadow-emerald-600/30 transition-all hover:scale-105 active:scale-95"
+                className="font-mono font-semibold px-6 sm:px-8 py-3 text-base sm:text-lg rounded-lg transition-all hover:scale-105 active:scale-95 border"
+                style={{
+                  background: 'linear-gradient(135deg, rgba(0,255,204,0.15), rgba(0,255,204,0.05))',
+                  color: '#00ffcc',
+                  borderColor: 'rgba(0,255,204,0.4)',
+                  boxShadow: '0 0 20px rgba(0,255,204,0.2), inset 0 0 20px rgba(0,255,204,0.05)',
+                  textShadow: '0 0 8px rgba(0,255,204,0.5)',
+                }}
               >
-                Start Game
+                ▶ INITIALIZE
               </Button>
             </div>
           </div>
         )}
 
         {gameState === 'gameover' && (
-          <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-950/80 backdrop-blur-sm">
+          <div className="absolute inset-0 flex items-center justify-center rounded-lg"
+            style={{
+              background: 'rgba(7, 0, 13, 0.85)',
+              backdropFilter: 'blur(6px)',
+            }}
+          >
             <div className="text-center">
-              <div className="text-6xl mb-4">💀</div>
-              <h2 className="text-2xl font-bold text-red-400 mb-2">Game Over!</h2>
-              <p className="text-slate-300 text-lg mb-1">Score: <span className="font-bold text-emerald-400">{score}</span></p>
+              <div className="text-5xl sm:text-6xl mb-4"
+                style={{ filter: 'drop-shadow(0 0 20px rgba(255,0,170,0.6))' }}
+              >
+                ☠️
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold font-mono mb-2 tracking-wider"
+                style={{
+                  color: '#ff00aa',
+                  textShadow: '0 0 10px rgba(255,0,170,0.5), 0 0 30px rgba(255,0,170,0.2)',
+                }}
+              >
+                SYSTEM CRASH
+              </h2>
+              <p className="text-sm sm:text-base mb-1 font-mono"
+                style={{ color: 'rgba(255,255,255,0.6)' }}
+              >
+                SCORE: <span style={{ color: '#00ffcc', textShadow: '0 0 8px rgba(0,255,204,0.5)', fontWeight: 'bold' }}>{score}</span>
+              </p>
               {score >= highScore && score > 0 && (
-                <p className="text-amber-400 text-sm mb-4 font-semibold animate-pulse">🏆 New High Score!</p>
+                <p className="text-xs sm:text-sm mb-4 font-mono font-semibold animate-pulse"
+                  style={{
+                    color: '#ff00aa',
+                    textShadow: '0 0 10px rgba(255,0,170,0.5)',
+                  }}
+                >
+                  ★ NEW HIGH SCORE ★
+                </p>
               )}
               {score < highScore && (
-                <p className="text-slate-500 text-sm mb-4">Best: {highScore}</p>
+                <p className="text-slate-500 text-xs sm:text-sm mb-4 font-mono">BEST: {highScore}</p>
               )}
               <Button
                 onClick={startGame}
                 size="lg"
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-8 py-3 text-lg rounded-xl shadow-lg shadow-emerald-600/30 transition-all hover:scale-105 active:scale-95"
+                className="font-mono font-semibold px-6 sm:px-8 py-3 text-base sm:text-lg rounded-lg transition-all hover:scale-105 active:scale-95 border"
+                style={{
+                  background: 'linear-gradient(135deg, rgba(255,0,170,0.15), rgba(0,255,204,0.1))',
+                  color: '#00ffcc',
+                  borderColor: 'rgba(0,255,204,0.4)',
+                  boxShadow: '0 0 20px rgba(0,255,204,0.15), inset 0 0 20px rgba(0,255,204,0.05)',
+                  textShadow: '0 0 8px rgba(0,255,204,0.5)',
+                }}
               >
-                Play Again
+                ↻ REBOOT
               </Button>
             </div>
           </div>
@@ -453,29 +611,75 @@ export default function Home() {
       </div>
 
       {/* Controls hint */}
-      <div className="mt-6 flex gap-2 items-center">
+      <div className="mt-4 sm:mt-6 flex gap-2 items-center relative z-10">
         <div className="flex flex-col items-center gap-1">
-          <kbd className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-sm font-mono shadow-sm">W</kbd>
+          <kbd className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded text-cyan-300/70 text-xs sm:text-sm font-mono"
+            style={{
+              background: 'rgba(0, 20, 40, 0.5)',
+              border: '1px solid rgba(0, 255, 255, 0.15)',
+              boxShadow: '0 0 8px rgba(0,255,255,0.05)',
+            }}
+          >W</kbd>
           <div className="flex gap-1">
-            <kbd className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-sm font-mono shadow-sm">A</kbd>
-            <kbd className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-sm font-mono shadow-sm">S</kbd>
-            <kbd className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-sm font-mono shadow-sm">D</kbd>
+            <kbd className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded text-cyan-300/70 text-xs sm:text-sm font-mono"
+              style={{
+                background: 'rgba(0, 20, 40, 0.5)',
+                border: '1px solid rgba(0, 255, 255, 0.15)',
+                boxShadow: '0 0 8px rgba(0,255,255,0.05)',
+              }}
+            >A</kbd>
+            <kbd className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded text-cyan-300/70 text-xs sm:text-sm font-mono"
+              style={{
+                background: 'rgba(0, 20, 40, 0.5)',
+                border: '1px solid rgba(0, 255, 255, 0.15)',
+                boxShadow: '0 0 8px rgba(0,255,255,0.05)',
+              }}
+            >S</kbd>
+            <kbd className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded text-cyan-300/70 text-xs sm:text-sm font-mono"
+              style={{
+                background: 'rgba(0, 20, 40, 0.5)',
+                border: '1px solid rgba(0, 255, 255, 0.15)',
+                boxShadow: '0 0 8px rgba(0,255,255,0.05)',
+              }}
+            >D</kbd>
           </div>
         </div>
-        <span className="text-slate-500 text-sm mx-3">or</span>
+        <span className="text-cyan-500/30 text-xs font-mono mx-2 sm:mx-3">OR</span>
         <div className="flex flex-col items-center gap-1">
-          <kbd className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-xs font-mono shadow-sm">↑</kbd>
+          <kbd className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded text-cyan-300/70 text-[10px] sm:text-xs font-mono"
+            style={{
+              background: 'rgba(0, 20, 40, 0.5)',
+              border: '1px solid rgba(0, 255, 255, 0.15)',
+            }}
+          >↑</kbd>
           <div className="flex gap-1">
-            <kbd className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-xs font-mono shadow-sm">←</kbd>
-            <kbd className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-xs font-mono shadow-sm">↓</kbd>
-            <kbd className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-xs font-mono shadow-sm">→</kbd>
+            <kbd className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded text-cyan-300/70 text-[10px] sm:text-xs font-mono"
+              style={{
+                background: 'rgba(0, 20, 40, 0.5)',
+                border: '1px solid rgba(0, 255, 255, 0.15)',
+              }}
+            >←</kbd>
+            <kbd className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded text-cyan-300/70 text-[10px] sm:text-xs font-mono"
+              style={{
+                background: 'rgba(0, 20, 40, 0.5)',
+                border: '1px solid rgba(0, 255, 255, 0.15)',
+              }}
+            >↓</kbd>
+            <kbd className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded text-cyan-300/70 text-[10px] sm:text-xs font-mono"
+              style={{
+                background: 'rgba(0, 20, 40, 0.5)',
+                border: '1px solid rgba(0, 255, 255, 0.15)',
+              }}
+            >→</kbd>
           </div>
         </div>
       </div>
 
       {/* Footer */}
-      <footer className="mt-auto pt-8 pb-2 text-slate-600 text-xs">
-        Built with Next.js & Canvas
+      <footer className="mt-auto pt-6 pb-2 font-mono text-[10px] tracking-widest relative z-10"
+        style={{ color: 'rgba(0, 255, 255, 0.15)' }}
+      >
+        CYBERPUNK SNAKE v2.0 // NEXT.JS + CANVAS
       </footer>
     </div>
   )
